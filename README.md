@@ -1,8 +1,10 @@
-# Apple Mail MCP
+# MailBridge
 
-Lokaler MCP-Server für Claude Desktop, der Apple Mail auf dem Mac liest, Entwürfe anlegt und auf Mails antwortet. Er kommt ohne Fremdabhängigkeiten, Passwort oder Netzwerkzugriff aus und greift über JavaScript for Automation (JXA) direkt auf die Mail-App zu.
+Lokaler MCP-Server für Claude Desktop, Cursor, VS Code, LM Studio, ChatGPT/Codex und andere Programme mit lokaler MCP-Unterstützung, der Apple Mail auf dem Mac liest, Entwürfe anlegt und auf Mails antwortet. Er kommt ohne Fremdabhängigkeiten, Passwort oder Netzwerkzugriff aus und greift über JavaScript for Automation (JXA) direkt auf die Mail-App zu.
 
 ## Einrichtung: so funktioniert es
+
+**Am einfachsten mit der Menüleisten-App** (`MenuBarApp/`, siehe unten): Sie installiert den Server in Claude Desktop, zeigt den Status und öffnet die nötigen Systemeinstellungen. Von Hand geht es so:
 
 1. **Installieren:** Die `.mcpb` aus den [Releases](https://github.com/johannes-stuschka/apple-mail-mcp/releases/latest) herunterladen und per Doppelklick in Claude Desktop öffnen, dann die Installation bestätigen.
 2. **Mail-Zugriff erlauben:** Beim ersten Aufruf fragt macOS, ob Claude die Mail-App steuern darf. Mit „OK“ bestätigen. Wurde das abgelehnt: Systemeinstellungen > Datenschutz & Sicherheit > Automation > Claude > Mail einschalten.
@@ -21,6 +23,8 @@ Ohne Schritt 3 öffnet sich das Antwortfenster trotzdem mit dem vollständigen V
 | `mail_search` | Suche in Betreff und/oder Absender |
 | `mail_get_message` | Mail vollständig lesen |
 | `mail_create_draft` | Neuen Entwurf, Antwort oder „Allen antworten“ anlegen (sendet nicht) |
+| `mail_list_drafts` | Offene Entwurfsfenster und gespeicherte Entwürfe auflisten |
+| `mail_update_draft` | Entwurf bearbeiten: Text, Betreff, Empfänger (Verlauf und Signatur bleiben) |
 | `mail_send_draft` | Eigenen neuen Entwurf senden, nur nach Dialog und Touch ID/Passwort |
 
 Das Tool löscht, verschiebt und markiert nichts.
@@ -32,24 +36,60 @@ Mit `reply_to_id` (und `reply_all: true` für „Allen antworten“) nutzt das T
 - Dafür braucht Claude die Berechtigung unter Systemeinstellungen > Datenschutz & Sicherheit > Gerätesteuerung und Datenzugriff (in älteren macOS-Versionen „Bedienungshilfen“): „Claude“ für Claude Desktop, zusätzlich „claude.app“, wenn der Server aus Claude Code genutzt wird. Fehlt sie, öffnet sich das Antwortfenster trotzdem und der Text liegt in der Zwischenablage.
 - Antworten werden nie über das Tool gesendet: Mail gibt den Text einer solchen Antwort per Skript nicht heraus, der Sendedialog könnte ihn also nicht prüfen. Gesendet wird im Antwortfenster in Mail.
 
+## Entwürfe bearbeiten
+
+`mail_list_drafts` liefert offene Entwurfsfenster (`draft_id`) und gespeicherte Entwürfe aus dem Postfach „Entwürfe“ (`saved_draft_id`). `mail_update_draft` ändert einen davon:
+
+- `body` ersetzt den eigenen Text oberhalb des Verlaufs (`body_mode: "replace"`) oder setzt neuen Text davor (`"prepend"`). Zitierter Verlauf, weitergeleitete Mail und die Mail-Signatur bleiben unverändert.
+- `subject` ändert den Betreff, `to`/`cc`/`bcc` fügen Empfänger hinzu, `remove_recipients` entfernt Adressen.
+- Gespeicherte Entwürfe werden dafür kurz in Mail geöffnet, gesichert und wieder geschlossen. Danach haben sie eine neue `saved_draft_id`. Entwürfe ohne Betreff oder mit schon offenem Fenster lehnt das Tool ab.
+- Der Mac muss entsperrt sein, weil das Entwurfsfenster kurz in den Vordergrund kommt. Maus und Tastatur so lange nicht benutzen.
+
+So funktioniert der Text-Austausch: Mail gibt den Text von Antworten per Skript nicht heraus, und per Skript gesetzter Text löscht den Verlauf. Darum liest das Tool den Text über die Bedienungshilfen (Markieren und Kopieren im Entwurfsfenster), trennt eigenen Text und Verlauf (an Zeilen wie „Am … schrieb …:“), markiert zeilenweise genau den eigenen Text und fügt den neuen ein. Passt die Markierung nicht exakt, bricht es ab, bevor etwas verändert wird. Danach prüft es, ob Verlauf und Signatur noch identisch sind, und meldet das im Ergebnis (`quote_intact`). Die Zwischenablage wird wiederhergestellt. Eine Signatur wird über das Auswahlfeld „Signatur“ kurz abgewählt und danach wieder eingesetzt, damit sie nicht als eigener Text gilt.
+
+Voraussetzung ist dieselbe Berechtigung wie für Antworten (Gerätesteuerung und Datenzugriff). Während der Bearbeitung kurz nicht tippen, weil das Tool im Mail-Fenster Tasten drückt.
+
+## Menüleisten-App
+
+`MenuBarApp/` enthält eine kleine SwiftUI-App (macOS 13+), die als Symbol (Umschlag mit zwei Pfeilen, mit Punkt solange nichts eingerichtet ist) in der Menüleiste sitzt:
+
+- **Apps:** MailBridge mit einem Klick zu Claude Desktop (als Erweiterung, bringt Node mit), Claude Code, Cursor, VS Code, LM Studio und ChatGPT/Codex hinzufügen oder daraus entfernen. Angezeigt werden nur installierte Programme. Geänderte Config-Dateien werden vorher als `.bak` gesichert, Claude Code läuft über `claude mcp add`. „Copy Config“ kopiert die Standard-Config für alle übrigen Programme. Außer Claude Desktop brauchen alle Node.js.
+- **Apple Mail:** testet, ob Mail per Skript erreichbar ist.
+- **Permissions:** öffnet Automation und Accessibility (Bedienungshilfen, in neuen deutschen macOS-Versionen „Gerätesteuerung und Datenzugriff“) in den Systemeinstellungen.
+
+App, Erweiterung und Meldungen des Servers sind auf Englisch.
+
+Bauen (Xcode Command Line Tools reichen):
+
+```bash
+cd MenuBarApp
+./build.sh            # -> build/MailBridge.app
+./build.sh --install  # zusätzlich nach /Applications kopieren und starten
+```
+
+Ob das KI-Programm selbst die Berechtigungen hat, kann die App nicht auslesen (macOS gibt das nur für die eigene App heraus). „Test“ prüft mit der Berechtigung der App, ob Mail per Skript erreichbar ist.
+
+Test der Config-Änderungen: `./test.sh` in `MenuBarApp/`.
+
 ## Sicherheitsmodell
 
 Mail-Inhalte stammen von Dritten und können versuchen, das Modell zu steuern (Prompt-Injection). Deshalb liegt die Sendefreigabe außerhalb des Modells:
 
-- Gesendet werden nur neue Entwürfe (keine Antworten), die der Server in derselben Sitzung angelegt hat. Prüfdaten wie der Betreff kommen vom Server, nicht vom Modell.
+- Gesendet werden nur neue Entwürfe (keine Antworten), die der Server in derselben Sitzung angelegt hat. Prüfdaten wie der Betreff kommen vom Server, nicht vom Modell. Nach einer Textänderung mit `mail_update_draft` ist das Senden über das Tool gesperrt: Mail meldet Skripten dann noch den alten Text, die Vorschau wäre falsch.
 - Vor dem Senden zeigt Mail einen Dialog mit Absender, allen Empfängern (inkl. Bcc) und dem vollständigen Text. Leerzeilen-Blöcke werden zusammengefasst und unsichtbare Zeichen entfernt. Texte über 1.500 Zeichen oder 35 Zeilen werden nicht über das Tool gesendet.
 - Danach ist Touch ID oder das Mac-Passwort nötig. Schlägt die Abfrage fehl, wird nicht gesendet (fail closed).
 - Wird der Entwurf während der Bestätigung verändert, wird nicht gesendet.
 - Warnungen im Dialog: Adressen mit Nicht-ASCII-Zeichen, Bcc, mehr als 5 Empfänger, Anhänge, unsichtbare Zeichen. Bei Antworten meldet das Tool eine Reply-To-Umleitung im Ergebnis.
 - Eingaben werden am Server geprüft: nur ASCII-Adressen, max. 20 pro Feld und 30 insgesamt, Text bis 20.000 Zeichen, max. 25 Entwürfe pro Sitzung.
 - Aus gelesenen Mails werden unsichtbare Steuerzeichen und Bidi-Zeichen entfernt.
+- Bearbeiten sendet nie. Hinzugefügte und entfernte Empfänger stehen im Ergebnis (`recipients_added`, `recipients_removed`), max. 50 Bearbeitungen pro Sitzung. Aktionen mit Fenstern, Tastatur und Zwischenablage laufen nacheinander.
 
 Restrisiko: Prompt-Injection lässt sich nicht vollständig verhindern; Entwürfe entstehen ohne Rückfrage, werden aber nie ohne Dialog und Touch ID gesendet.
 
 ## Installation
 
 ```bash
-npx @anthropic-ai/mcpb pack . apple-mail-mcp.mcpb
+npx @anthropic-ai/mcpb pack . mailbridge.mcpb
 ```
 
 Oder die fertige `.mcpb` aus den [Releases](https://github.com/johannes-stuschka/apple-mail-mcp/releases) laden. Die `.mcpb`-Datei per Doppelklick in Claude Desktop installieren. Beim ersten Aufruf fragt macOS, ob Claude die Mail-App steuern darf.
@@ -57,8 +97,10 @@ Oder die fertige `.mcpb` aus den [Releases](https://github.com/johannes-stuschka
 ## Aufbau
 
 - `manifest.json`: MCPB-Manifest
+- `icon.png`: Icon der Claude-Erweiterung, erzeugt aus `MenuBarApp/AppIcon.svg` mit `swift make-icons.swift`
 - `server/index.js`: MCP-Server (stdio, JSON-RPC), Eingabeprüfung, Entwurfsliste
-- `server/mail.jxa.js`: Zugriff auf Apple Mail per JXA, Antworten, Dialog, Touch ID
+- `server/mail.jxa.js`: Zugriff auf Apple Mail per JXA, Antworten, Entwürfe bearbeiten, Dialog, Touch ID
+- `MenuBarApp/`: Menüleisten-App zum Einrichten (SwiftUI, `build.sh`)
 
 Voraussetzungen: macOS, Apple Mail mit eingerichteten Konten, Claude Desktop.
 
